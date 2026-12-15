@@ -31,6 +31,14 @@ import { Button } from "@/components/ui/button";
 import { Info } from "lucide-react";
 import * as XLSX from "xlsx";
 import { onAuthStateChanged } from "firebase/auth";
+import { getFunctions, httpsCallable } from "firebase/functions";
+
+const fn = httpsCallable(getFunctions(), "sendNotification");
+
+await fn({
+  title: "New Announcement",
+  body: "Check the portal for details",
+});
 
 // ------------------------------------------------------
 // 📌 TYPES
@@ -401,6 +409,8 @@ export default function AdminGeneralAnnouncements() {
     dateStart,
     dateEnd,
   ]);
+
+
 
   // ------------------------------------------------------
   // 📌 NORMALIZE HELPERS FOR RSVP / WITHDRAW LISTS

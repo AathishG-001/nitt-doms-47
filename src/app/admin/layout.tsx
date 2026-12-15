@@ -1,23 +1,19 @@
-"use client";
-
 import { ReactNode } from "react";
-import { AdminContextProvider } from "@/context/AdminContext";
-import AdminGate from "@/components/AdminGate";
+import { redirect } from "next/navigation";
+import { getServerSession, isServerAdmin } from "@/lib/serverSession";
+import AdminLayoutClient from "./AdminLayoutClient";
 
-// -------------------------------------------------------------
-// Admin Layout: Wraps ALL admin routes with:
-// - AdminContextProvider (global)
-// - AdminGate (access control)
-// -------------------------------------------------------------
+export default async function AdminLayout({ children }: { children: ReactNode }) {
+  const session = await getServerSession();
 
-export default function AdminLayout({ children }: { children: ReactNode }) {
-  return (
-    <AdminContextProvider>
-      <AdminGate>
-        <div className="min-h-screen bg-gray-100">
-          {children}
-        </div>
-      </AdminGate>
-    </AdminContextProvider>
-  );
+  if (!session) {
+    redirect("/login");
+  }
+
+  const admin = await isServerAdmin(session);
+  if (!admin) {
+    redirect("/unauthorized");
+  }
+
+  return <AdminLayoutClient>{children}</AdminLayoutClient>;
 }

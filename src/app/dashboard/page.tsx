@@ -25,6 +25,8 @@ import {
   Calendar,
   FileText,
 } from "lucide-react";
+import { getMessaging } from "firebase/messaging";
+
 
 type Announcement = {
   id: string;
@@ -36,6 +38,7 @@ type Announcement = {
 
 export default function DashboardPage() {
   const router = useRouter();
+const [notificationAllowed, setNotificationAllowed] = useState<boolean | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [studentName, setStudentName] = useState("Student");
@@ -105,6 +108,12 @@ export default function DashboardPage() {
         }
       }
       setLoading(false);
+      if ("Notification" in window) {
+  setNotificationAllowed(Notification.permission === "granted");
+} else {
+  setNotificationAllowed(true); // fallback for unsupported browsers
+}
+
     });
     return () => unsub();
   }, [router]);
@@ -203,7 +212,39 @@ export default function DashboardPage() {
       <div className="flex items-center justify-center min-h-screen bg-[#e8ecec]">
         <p className="text-gray-600 text-lg">Loading dashboard...</p>
       </div>
+      
     );
+if (notificationAllowed === false) {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-[#e8ecec]">
+      <div className="bg-white p-6 rounded-xl shadow-md max-w-md text-center space-y-4">
+        <h2 className="text-lg font-bold text-gray-800">
+          Notifications Required
+        </h2>
+        <p className="text-sm text-gray-600">
+          This portal requires notifications to keep you informed about
+          assignments, polls, and announcements.
+        </p>
+
+        <button
+          onClick={async () => {
+            const permission = await Notification.requestPermission();
+            if (permission === "granted") {
+              setNotificationAllowed(true);
+            }
+          }}
+          className="px-4 py-2 bg-indigo-600 text-white rounded-md"
+        >
+          Enable Notifications
+        </button>
+
+        <p className="text-xs text-gray-500">
+          You cannot continue without enabling notifications.
+        </p>
+      </div>
+    </div>
+  );
+}
 
   return (
     <div className="min-h-screen flex flex-col bg-[#e8ecec] text-gray-900">

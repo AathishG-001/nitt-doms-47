@@ -23,8 +23,23 @@ export default function LoginPage() {
       const formattedRoll = rollNumber.trim().toLowerCase();
       const email = `${formattedRoll}@nitt.edu`;
 
-      await signInWithEmailAndPassword(auth, email, password);
-      console.log(`✅ Login successful for ${formattedRoll}`);
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+const idToken = await cred.user.getIdToken();
+
+const res = await fetch("/api/session/login", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ idToken }),
+});
+
+if (!res.ok) {
+  setError("Login succeeded but session could not be established. Try again.");
+  setLoading(false);
+  return;
+}
+
+console.log(`✅ Login successful for ${formattedRoll}`);
+router.push("/dashboard");
 
       router.push("/dashboard");
     } catch (err: unknown) {

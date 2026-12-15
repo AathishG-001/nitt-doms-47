@@ -5,206 +5,227 @@ import { useRouter } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
 import {
   collection,
-  getDocs,
   doc,
-  setDoc,
   query,
   where,
-  QueryDocumentSnapshot,
-  DocumentData,
-  serverTimestamp,
-  Timestamp
+  onSnapshot,
+  runTransaction,
+  serverTimestamp
 } from "firebase/firestore";
 import { auth, db } from "@/firebase";
+
+/* ================= TYPES ================= */
 
 type Poll = {
   id: string;
   title: string;
   options: string[];
-  uploadedAt?: number | null;
+  multiple: boolean;
+  counts?: Record<number, number>;
 };
+
+/* ================= PAGE ================= */
 
 export default function StudentPollsPage() {
   const router = useRouter();
 
   const [authReady, setAuthReady] = useState(false);
   const [roll, setRoll] = useState<string | null>(null);
+
   const [polls, setPolls] = useState<Poll[]>([]);
+  const [selected, setSelected] = useState<Map<string, number[]>>(new Map());
+
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<Map<string, number>>(new Map());
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
 
   /* ================= AUTH ================= */
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
+    return onAuthStateChanged(auth, user => {
       if (!user) {
         router.push("/login");
       } else {
-        const r = user.email?.split("@")[0] ?? null;
-        setRoll(r);
+        setRoll(user.email?.split("@")[0] ?? null);
         setAuthReady(true);
       }
     });
-
-    return () => unsub();
   }, [router]);
 
-  /* ================= LOAD POLLS ================= */
-
-  const fetchPolls = async () => {
-    try {
-      setLoading(true);
-
-      const q = query(
-        collection(db, "polls"),
-        where("isActive", "==", true)
-      );
-
-      const snap = await getDocs(q);
-
-      const list: Poll[] = snap.docs.map(
-        (d: QueryDocumentSnapshot<DocumentData>) => {
-          const data = d.data();
-
-          return {
-            id: d.id,
-            title: String(data.title ?? "Untitled Poll"),
-            options: Array.isArray(data.options) ? data.options : [],
-            uploadedAt: data.createdAt instanceof Timestamp
-              ? data.createdAt.toMillis()
-              : null
-          };
-        }
-      );
-
-      setPolls(list);
-      setError(null);
-    } catch (e) {
-      console.error(e);
-      setError("Failed to load polls");
-    } finally {
-      setLoading(false);
-    }
-  };
+  /* ================= LOAD ACTIVE POLLS (REALTIME) ================= */
 
   useEffect(() => {
     if (!authReady) return;
-    fetchPolls();
+
+    const q = query(
+      collection(db, "polls"),
+      where("isActive", "==", true)
+    );
+
+    const unsub = onSnapshot(
+      q,
+      snap => {
+        const list: Poll[] = snap.docs.map(d => ({
+          id: d.id,
+          title: d.data().title ?? "Untitled Poll",
+          options: Array.isArray(d.data().options) ? d.data().options : [],
+          multiple: !!d.data().multiple,
+          counts: d.data().counts || {}
+        }));
+
+        setPolls(list);
+        setLoading(false);
+        setError(null);
+      },
+      err => {
+        console.error(err);
+        setError("Unable to load polls.");
+        setLoading(false);
+      }
+    );
+
+    return () => unsub();
   }, [authReady]);
 
-  /* ================= VOTE WRITE ================= */
-const submitVote = async (pollId: string) => {
-  if (!roll) return;
+  /* ================= OPTION TOGGLE ================= */
 
-  const optionIndex = selected.get(pollId);
-  if (typeof optionIndex !== "number") return;
+  const toggleOption = (poll: Poll, index: number) => {
+    setSelected(prev => {
+      const map = new Map(prev);
+      const current = map.get(poll.id) || [];
 
-  const voteId = `${pollId}_${roll}`;
+      if (poll.multiple) {
+        map.set(
+          poll.id,
+          current.includes(index)
+            ? current.filter(i => i !== index)
+            : [...current, index]
+        );
+      } else {
+        map.set(poll.id, [index]);
+      }
 
-  try {
-    await setDoc(doc(db, "pollVotes", voteId), {
-      pollId,
-      optionIndex,
-      votedAt: serverTimestamp()
+      return map;
     });
+  };
 
-    localStorage.setItem(`vote_${pollId}`, "1");
+  /* ================= SUBMIT / CHANGE VOTE ================= */
+
+  const submitVote = async (poll: Poll) => {
     setError(null);
-  } catch (err) {
-    console.error(err);
-    setError("Vote submission failed");   // this line shows the red text
-  }
-};
+    setSuccess(null);
 
+    if (!authReady || !auth.currentUser || !roll) {
+      setError("Authentication not ready. Please wait.");
+      return;
+    }
+
+    const choices = selected.get(poll.id);
+    if (!choices || choices.length === 0) return;
+
+    const pollRef = doc(db, "polls", poll.id);
+    const voteRef = doc(db, "pollVotes", `${poll.id}_${roll}`);
+
+    try {
+      await runTransaction(db, async tx => {
+        const pollSnap = await tx.get(pollRef);
+        if (!pollSnap.exists()) return;
+
+        const counts: Record<number, number> = {
+          ...(pollSnap.data().counts || {})
+        };
+
+        choices.forEach(i => {
+          counts[i] = (counts[i] || 0) + 1;
+        });
+
+        tx.update(pollRef, { counts });
+
+        tx.set(
+          voteRef,
+          {
+            pollId: poll.id,
+            roll,
+            optionIndexes: choices,
+            votedAt: serverTimestamp()
+          },
+          { merge: true }
+        );
+      });
+
+      setSuccess("Your vote has been recorded.");
+    } catch (e) {
+      console.error(e);
+      setError("Vote submission failed.");
+    }
+  };
 
   /* ================= UI ================= */
 
-  if (loading) {
+  if (!authReady || loading) {
     return (
-      <div className="p-6 text-gray-700">
-        Loading polls…
-      </div>
-    );
-  }
-
-  if (polls.length === 0) {
-    return (
-      <div className="p-6 text-gray-700">
-        No active polls.
+      <div className="min-h-screen flex items-center justify-center bg-[#e8ecec] text-gray-600">
+        Loading…
       </div>
     );
   }
 
   return (
-    <div className="max-w-3xl mx-auto p-6 space-y-6">
+    <div className="min-h-screen bg-[#e8ecec] py-8 px-4">
+      <div className="max-w-3xl mx-auto space-y-6">
 
-      {/* 🔥 MARKER POSITION FIXED */}
+        <h1 className="text-2xl font-semibold text-gray-800">
+          Student Polls
+        </h1>
 
-      <h1 className="text-2xl font-bold">
-        Polls
-      </h1>
+        {error && (
+          <div className="bg-red-100 text-red-700 p-3 rounded">
+            {error}
+          </div>
+        )}
 
-      {error && (
-        <div className="text-red-600">
-          {error}
-        </div>
-      )}
+        {success && (
+          <div className="bg-green-100 text-green-700 p-3 rounded">
+            {success}
+          </div>
+        )}
 
-      {polls.map((poll) => {
-
-        const voted = localStorage.getItem(`vote_${poll.id}`) != null;
-
-        return (
+        {polls.map(poll => (
           <div
             key={poll.id}
-            className="bg-white rounded-xl shadow p-5 space-y-3"
+            className="bg-white rounded-xl shadow-sm p-5 space-y-4"
           >
-
-            <div className="font-semibold">
+            <div className="font-medium text-gray-900">
               {poll.title}
             </div>
 
-            <div className="space-y-2">
-              {poll.options.map((opt, i) => (
-                <label
-                  key={i}
-                  className="flex items-center gap-3 p-3 border rounded cursor-pointer"
-                >
-                  <input
-                    type="radio"
-                    name={poll.id}
-                    disabled={voted}
-                    checked={selected.get(poll.id) === i}
-                    onChange={() =>
-                      setSelected(prev =>
-                        new Map(prev).set(poll.id, i)
-                      )
-                    }
-                  />
-                  <span>{opt}</span>
-                </label>
-              ))}
-            </div>
+            {poll.options.map((opt, i) => (
+              <label
+                key={i}
+                className="flex items-center gap-3 p-2 border rounded-md bg-gray-50"
+              >
+                <input
+                  type={poll.multiple ? "checkbox" : "radio"}
+                  checked={(selected.get(poll.id) || []).includes(i)}
+                  onChange={() => toggleOption(poll, i)}
+                />
+                <span>{opt}</span>
+                <span className="ml-auto text-sm text-gray-500">
+                  {poll.counts?.[i] || 0}
+                </span>
+              </label>
+            ))}
 
             <button
-              disabled={voted || !selected.has(poll.id)}
-              onClick={() => submitVote(poll.id)}
-              className="mt-2 px-4 py-2 bg-blue-600 text-white rounded disabled:opacity-50"
+              disabled={!selected.get(poll.id)?.length}
+              onClick={() => submitVote(poll)}
+              className="px-4 py-2 bg-blue-600 text-white rounded-md disabled:opacity-50"
             >
               Submit Vote
             </button>
-
-            {voted && (
-              <div className="text-sm text-green-600">
-                You have already voted.
-              </div>
-            )}
-
           </div>
-        );
-      })}
-
+        ))}
+      </div>
     </div>
   );
 }
